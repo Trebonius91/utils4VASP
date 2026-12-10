@@ -212,6 +212,8 @@ write(*,*) " -frame_last=[number] : Last trajectory frame that shall be evaluate
 write(*,*) "     (default: last frame in XDATCAR)."
 write(*,*) " -write_traj : The file 'trajectory.xyz' containing all frames of XDATCAR"
 write(*,*) "     shall be written during the analysis."
+write(*,*) " -rdf_mol : Molecules are detected automatically in the first frame and "
+write(*,*) "     the RDF is calculated for their centers of masses."
 write(*,*) " -rdf_bins=[number] : Number of bins for RDF evaluation (default: 201)"
 write(*,*) " -rdf_cutoff=[value]: Cutoff for RDF evalulation (default: 8 Angstrom)"
 write(*,*) " -diff_collect : calculates the diffusion coefficients of each element, treating all"

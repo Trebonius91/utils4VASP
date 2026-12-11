@@ -127,3 +127,90 @@ Entry 1
      ngr=frame_last-frame_first also for single parts, so the atomic RDFs
      are too small by about the factor part_number when -part_number > 1.
      calculate_rdf_mol uses the frame number of the part instead.
+
+-----------------------------------------------------------------------
+Entry 2
+-----------------------------------------------------------------------
+1. Date/time: 2026-12-11 21:28:02
+
+2. Git state before this task: 174a882 "[Claude] analyze_md: add -rdf_mol
+   for RDFs between molecule centers of mass"
+   New commit: "[Claude] analyze_md: keyword -bond_detect, fix RDF frame
+   normalization" (its hash is reported in the next entry/git log)
+
+3. Original user request (verbatim):
+   "ok thank you! Please add an optional keyword (-bond_detect=[value]) where
+   the bond factor can be changed from 1.3 if needed. Further, please correct
+   the frame_last-frame_first bug in calculate_rdf."
+
+4. Summary:
+   New optional keyword -bond_detect=[value] for the covalent radii factor
+   of the molecule detection in -rdf_mol (default 1.3). The atomic RDFs of
+   -rdf are now normalized with the number of frames of the current
+   trajectory part instead of frame_last-frame_first.
+
+5. Files:
+   - modified: evaluation/analyze_md.f90
+   - modified: changelog_ai.txt (this entry appended)
+
+6. Affected lines in evaluation/analyze_md.f90 (after modification):
+   - 91:        new module variable bond_detect
+   - 221-223:   help text for -bond_detect (with example)
+   - 522:       print-out of bond_detect in the -rdf_mol settings
+   - 1316-1336: parsing of -bond_detect in read_arguments (default 1.3d0,
+                read check, check for value > 0)
+   - 1557:      calculate_rdf: ngr=nframes (old line 1531:
+                ngr=frame_last-frame_first)
+   - 1611-1612: header comment of calculate_rdf_mol updated
+   - 1660-1663: comment updated, local assignment bond_fac=1.3d0 removed
+                (old lines 1635-1637)
+   - 1715:      bond criterion uses bond_detect instead of bond_fac
+   - deleted:   old line 1600, declaration of the local variable bond_fac
+
+7. Affected program units:
+   module analyze_md_mod, program analyze_md (help text, settings
+   print-out), subroutines read_arguments, calculate_rdf, calculate_rdf_mol.
+
+8. Detailed modifications:
+   - bond_detect is a global variable in analyze_md_mod, read in by
+     read_arguments with the standard parsing loop; a malformed value or a
+     value <= 0 stops the program with a message. calculate_rdf_mol uses it
+     in place of its former local constant bond_fac.
+   - calculate_rdf: the number of frames used for the normalization of the
+     RDF and the integrated RDF was frame_last-frame_first, i.e., the number
+     of frames of the whole evaluated trajectory minus one, also when only a
+     part (-part_number > 1) was handed to the routine. With N parts, the
+     RDFs and neighbor numbers were therefore too small by about a factor N.
+     Now nframes (the number of frames of the current part, argument of the
+     routine) is used. For a single part, the result changes only by the
+     factor (n-1)/n, because the old value was smaller by one frame.
+
+9. Scientific and numerical assumptions:
+   - The normalization of g(r) must divide the accumulated histogram by the
+     number of frames that were actually evaluated in the routine.
+   - A reasonable range for -bond_detect is about 1.1-1.5; only values > 0
+     are enforced.
+
+10. Side effects / compatibility:
+   - Atomic RDF and integrated RDF files from -rdf change: for
+     -part_number=N > 1, by about a factor N (now correct); for one part,
+     by the factor (n-1)/n (n = number of evaluated frames).
+
+11. Compilation and testing:
+   - make evaluation/analyze_md (gfortran -O2 -m64): compiled without errors;
+     gfortran -Wall: no new warnings (9, all in pre-existing code).
+   - Synthetic test trajectory from entry 1 (40 frames, 30 H2O, 12 CH4,
+     1 C3H8):
+     * -rdf_mol (default 1.3): unchanged agreement with the NumPy
+       reference (max. deviation 1.3e-7).
+     * -rdf -part_number=2: the sums of the O-O RDFs of part 1 and part 2
+       relative to the full trajectory are 1.0006 and 1.0004 (before the
+       fix, about 0.5); integrated O-O number at 8 A: 21.21 (full) vs.
+       21.31 (part 1).
+     * -bond_detect=0.5: no bonds, 161 single-atom species (O, C, H).
+     * -bond_detect=abc and -bond_detect=-1: stop with error messages.
+
+12. Remaining limitations:
+   - Pre-existing, not changed: in read_arguments, -frame_last=[number] is
+     read into frame_first instead of frame_last.
+   - The 8-atom limit of -rdf_mol is still fixed.

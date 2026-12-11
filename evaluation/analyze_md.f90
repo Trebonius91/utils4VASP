@@ -88,6 +88,7 @@ real(kind=8)::dens_depth  ! depth of the slab surface region (concentrations)
 real(kind=8)::box_volume  ! volume of the unit cell
 real(kind=8)::factor  ! the global POSCAR scaling factor 
 real(kind=8)::bond_tol  ! tolerance factor for bond breaking
+real(kind=8)::bond_detect  ! factor for sum of covalent radii (molecule detection)
 character(len=2),allocatable::at_names(:)  ! the element symbols
 integer::natoms ! number of atoms in system
 integer::nelems  ! number of elements in system
@@ -217,6 +218,9 @@ write(*,*) " -rdf_mol : Molecules are detected automatically in the first frame 
 write(*,*) "     part) by comparing atom distances with covalent radii and the RDFs between"
 write(*,*) "     the centers of mass of all molecular species are calculated. Molecules with"
 write(*,*) "     more than 8 atoms are ignored. Results are written to folder RDFs."
+write(*,*) " -bond_detect=[value] : Two atoms are bonded (-rdf_mol) if their distance is below"
+write(*,*) "     the sum of their covalent radii times this factor (default: 1.3)."
+write(*,*) "     Example: -bond_detect=1.2"
 write(*,*) " -rdf_bins=[number] : Number of bins for RDF evaluation (default: 201)"
 write(*,*) " -rdf_cutoff=[value]: Cutoff for RDF evalulation (default: 8 Angstrom)"
 write(*,*) " -diff_collect : calculates the diffusion coefficients of each element, treating all"
@@ -515,6 +519,7 @@ if (calc_rdf_mol) then
    write(*,*) "Molecules will be detected in the first frame of each part and the"
    write(*,*) " RDFs between their centers of mass will be calculated."
    write(*,*) " * Molecules with more than 8 atoms will be ignored."
+   write(*,'(a,f12.6)') "  * Factor for covalent radii (bond detection): ",bond_detect
    write(*,'(a,i6)') "  * Number of RDF bins: ",rdf_bins
    write(*,'(a,f12.6)') "  * RDF cutoff in Angstroms: ",rdf_range
 end if
@@ -1309,6 +1314,27 @@ do i = 1, command_argument_count()
 end do
 
 !
+!    Read in the factor for the sum of covalent radii, below which two
+!     atoms are regarded as bonded (molecule detection for -rdf_mol)
+!
+bond_detect = 1.3d0
+do i = 1, command_argument_count()
+   call get_command_argument(i, arg)
+   if (trim(arg(1:13))  .eq. "-bond_detect=") then
+      read(arg(14:),*,iostat=readstat) bond_detect
+      if (readstat .ne. 0) then
+         write(*,*)
+         stop "Check the command -bond_detect=..., something went wrong!"
+         write(*,*)
+      end if
+      if (bond_detect .le. 0.d0) then
+         write(*,*) "The factor given with -bond_detect must be larger than zero!"
+         stop
+      end if
+   end if
+end do
+
+!
 !    Read in the tolerance factor for bond breakings (stability)
 !
 bond_tol = 1.7d0
@@ -1528,7 +1554,7 @@ do l=1,nelems
          end do
       end do
       do j=1,rdf_bins
-         ngr=frame_last-frame_first
+         ngr=nframes  ! number of frames in the current part
          npart1=el_nums(l)  ! which of both elements?
          npart2=el_nums(m)
          r_act=rdf_binsize*(real(j)+0.5d0)
@@ -1582,7 +1608,8 @@ end subroutine calculate_rdf
 !    SUBROUTINE CALCULATE_RDF_MOL
 !    Detect all molecules in the first frame of the current 
 !    trajectory part (two atoms are bonded if their distance
-!    is below 1.3 times the sum of their covalent radii) and
+!    is below bond_detect times the sum of their covalent 
+!    radii, default: 1.3) and
 !    calculate the radial distribution functions between the
 !    centers of mass of all pairs of molecular species.
 !    Molecules with more than 8 atoms are ignored.
@@ -1597,7 +1624,6 @@ real(kind=8)::xyz(3,natoms,nframes)  ! local part of the trajectory
 real(kind=8)::xlens(nframes),ylens(nframes),zlens(nframes)  ! the NpT unit cells
 real(kind=8)::atom_radii(natoms)  ! covalent radii of all atoms
 real(kind=8)::atom_masses(natoms)  ! atomic masses of all atoms
-real(kind=8)::bond_fac  ! factor for the sum of covalent radii (bond detection)
 integer::mol_max  ! maximum number of atoms in a molecule for the RDF
 integer::mol_ind(natoms)  ! index of the molecule each atom belongs to
 integer::stack(natoms)  ! stack of atoms still to visit during molecule search
@@ -1632,9 +1658,9 @@ real(kind=8)::box_avg  ! the time-averaged unit cell volume
 
 write(*,*) "Calculate the RDFs between the centers of mass of all molecules..."
 !
-!    Settings for the molecule detection
+!    Settings for the molecule detection (the factor for the covalent 
+!     radii bond_detect is read in by read_arguments)
 !
-bond_fac=1.3d0
 mol_max=8
 !
 !    Determine covalent radii and masses of all atoms in the system
@@ -1686,7 +1712,7 @@ do i=1,natoms
 !     If the distance is smaller than the sum of radii times a factor,
 !      the atom belongs to the same molecule
 !
-         if (dist .lt. (atom_radii(at_act)+atom_radii(j))*bond_fac) then
+         if (dist .lt. (atom_radii(at_act)+atom_radii(j))*bond_detect) then
             mol_ind(j)=nmols
             stack_num=stack_num+1
             stack(stack_num)=j

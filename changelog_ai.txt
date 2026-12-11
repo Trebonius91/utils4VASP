@@ -214,3 +214,70 @@ Entry 2
    - Pre-existing, not changed: in read_arguments, -frame_last=[number] is
      read into frame_first instead of frame_last.
    - The 8-atom limit of -rdf_mol is still fixed.
+
+-----------------------------------------------------------------------
+Entry 3
+-----------------------------------------------------------------------
+1. Date/time: 2026-12-11 21:30:17
+
+2. Git state before this task: a6dd9d1 "[Claude] analyze_md: keyword
+   -bond_detect, fix RDF frame normalization"
+   New commit: "[Claude] analyze_md: fix read-in of -frame_last"
+
+3. Original user request (verbatim):
+   "Yes, please correct the read_arguments bug, and then push all three
+   commits to origin/claude-dev"
+
+4. Summary:
+   The keyword -frame_last=[number] was read into frame_first instead of
+   frame_last. It now sets frame_last, with a read check, and the program
+   stops if frame_last is larger than the number of frames in XDATCAR.
+
+5. Files:
+   - modified: evaluation/analyze_md.f90
+   - modified: changelog_ai.txt (this entry appended)
+
+6. Affected lines in evaluation/analyze_md.f90 (after modification):
+   - 494-501:   new check frame_last .gt. nframes in the main program
+   - 1177-1183: read-in of -frame_last in read_arguments (old line 1170:
+                read(arg(13:),*) frame_first)
+
+7. Affected program units:
+   program analyze_md, subroutine read_arguments.
+
+8. Detailed modifications:
+   - read_arguments: read(arg(13:),*,iostat=readstat) frame_last with the
+     standard error message for malformed input. Before, -frame_last=N set
+     the first frame to N, and the last frame was always the last frame of
+     XDATCAR.
+   - Main program: as -frame_last now has an effect, a value larger than
+     the number of frames would lead to reading outside of the xyz array;
+     the program now stops with a message in this case. Values below or
+     equal to frame_first still mean "up to the last frame" (unchanged).
+
+9. Scientific and numerical assumptions: none.
+
+10. Side effects / compatibility:
+   - Command lines that used -frame_last=N (intending a last frame) gave
+     wrong frame ranges before; they now behave as documented in the help
+     text. Users who relied on the old (buggy) behaviour get other results.
+
+11. Compilation and testing:
+   - make evaluation/analyze_md (gfortran -O2 -m64): compiled without errors;
+     gfortran -Wall: no new warnings (9, all in pre-existing code).
+   - Synthetic 40-frame test trajectory (entries 1 and 2):
+     * -write_traj -frame_first=11 -frame_last=30: settings report frames
+       11 and 30, trajectory.xyz contains 20 frames (Frame No. 11 to 30).
+     * -rdf -frame_first=11 -frame_last=30: atomic O-O RDF agrees with a
+       NumPy reference computed directly from XDATCAR frames 11-30
+       (max. deviation 1.4e-7).
+     * -rdf_mol -frame_last=30: agrees with the reference (1.2e-7).
+     * -frame_last=100 and -frame_last=xyz: stop with error messages.
+   - Note: -rdf_mol with -frame_first=11 detects one CH6O "molecule" in
+     the synthetic data, because a randomly displaced H2O and CH4 overlap
+     in frame 11; this is an artefact of the test data, not of the code.
+
+12. Remaining limitations:
+   - Pre-existing, not changed: for -part_number > 1, the frames of the
+     parts sum to frame_last-frame_first, so the last frame is not
+     evaluated.

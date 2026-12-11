@@ -491,6 +491,14 @@ if (frame_last .le. frame_first) then
    frame_last=nframes
 end if
 !
+!    The last frame cannot be beyond the end of the trajectory
+!
+if (frame_last .gt. nframes) then
+   write(*,'(a,i9,a)') " The value of -frame_last is larger than the number of frames (", &
+                  & nframes,") in XDATCAR!"
+   stop
+end if
+!
 
 
 write(*,*)
@@ -1167,7 +1175,12 @@ frame_last = 0
 do i = 1, command_argument_count()
    call get_command_argument(i, arg)
    if (trim(arg(1:12))  .eq. "-frame_last=") then
-      read(arg(13:),*) frame_first
+      read(arg(13:),*,iostat=readstat) frame_last
+      if (readstat .ne. 0) then
+         write(*,*)
+         stop "Check the command -frame_last=..., something went wrong!"
+         write(*,*)
+      end if
    end if
 end do
 

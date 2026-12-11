@@ -42,6 +42,7 @@ logical::write_traj  ! if the trajectory shall be written as xyz file
 logical::dens_elems  ! if element density profiles shall be calculated
 logical::track_atoms  ! if single atoms shall be tracked
 logical::calc_rdf  ! if RDF of all element combinations shall be calculated
+logical::calc_rdf_mol  ! if RDF between molecule centers of mass shall be calculated
 logical::surf_tension ! if the surface tension of a slab shall be calculated 
 logical::calc_diff  ! if the element self-diffusion coefficients shall be calc.
 logical::diff_2d   ! if diffusion along a 2d plane shall be considered only
@@ -212,8 +213,10 @@ write(*,*) " -frame_last=[number] : Last trajectory frame that shall be evaluate
 write(*,*) "     (default: last frame in XDATCAR)."
 write(*,*) " -write_traj : The file 'trajectory.xyz' containing all frames of XDATCAR"
 write(*,*) "     shall be written during the analysis."
-write(*,*) " -rdf_mol : Molecules are detected automatically in the first frame and "
-write(*,*) "     the RDF is calculated for their centers of masses."
+write(*,*) " -rdf_mol : Molecules are detected automatically in the first frame (of each"
+write(*,*) "     part) by comparing atom distances with covalent radii and the RDFs between"
+write(*,*) "     the centers of mass of all molecular species are calculated. Molecules with"
+write(*,*) "     more than 8 atoms are ignored. Results are written to folder RDFs."
 write(*,*) " -rdf_bins=[number] : Number of bins for RDF evaluation (default: 201)"
 write(*,*) " -rdf_cutoff=[value]: Cutoff for RDF evalulation (default: 8 Angstrom)"
 write(*,*) " -diff_collect : calculates the diffusion coefficients of each element, treating all"
@@ -508,6 +511,13 @@ if (calc_rdf) then
    write(*,'(a,i6)') "  * Number of RDF bins: ",rdf_bins
    write(*,'(a,f12.6)') "  * RDF cutoff in Angstroms: ",rdf_range
 end if
+if (calc_rdf_mol) then
+   write(*,*) "Molecules will be detected in the first frame of each part and the"
+   write(*,*) " RDFs between their centers of mass will be calculated."
+   write(*,*) " * Molecules with more than 8 atoms will be ignored."
+   write(*,'(a,i6)') "  * Number of RDF bins: ",rdf_bins
+   write(*,'(a,f12.6)') "  * RDF cutoff in Angstroms: ",rdf_range
+end if
 if (track_atoms) then
    write(*,*) "The positions of the following atoms will be tracked:"
    write(*,'(a)',advance="no") "    "
@@ -717,6 +727,12 @@ do i=1,analyze_parts
       call calculate_rdf(frames_part(i),xyz_part,xlens_p,ylens_p,zlens_p)
    end if
 !
+!    Calculate radial distribution functions between molecule centers of mass
+!
+   if (calc_rdf_mol) then
+      call calculate_rdf_mol(frames_part(i),xyz_part,xlens_p,ylens_p,zlens_p)
+   end if
+!
 !    Calculate the surface tension
 !
    if (surf_tension) then
@@ -760,7 +776,7 @@ do i=1,analyze_parts
 !     evaluated: remove the single folders!
 !
    if (dens_elems .and. (.not. track_atoms) .and. (.not. calc_rdf) .and. &
-                 & (.not. surf_tension) .and. (.not. calc_diff)  .and. &
+                 & (.not. calc_rdf_mol) .and. (.not. surf_tension) .and. (.not. calc_diff)  .and. &
                  & (.not. dens_cube) .and. (cls_element .ne. "XX") .and. &
                  & (analyze_parts .gt. 100)) then
       call system ("rm "//trim(folder_name))
@@ -801,7 +817,7 @@ if (write_traj) then
 end if
 write(*,*)
 if (dens_elems .and. (.not. track_atoms) .and. (.not. calc_rdf) .and. &
-              & (.not. surf_tension) .and. (.not. calc_diff)  .and. &
+              & (.not. calc_rdf_mol) .and. (.not. surf_tension) .and. (.not. calc_diff)  .and. &
               & (.not. dens_cube) .and. (cls_element .ne. "XX") .and. & 
               & (analyze_parts .gt. 100)) then
    write(*,*) "Only -dens_elems was ordered and more than 100 trajectory parts"
@@ -1078,6 +1094,17 @@ do i = 1, command_argument_count()
    end if
 end do
 !
+!    Look if Radial Distribution functions between the centers of mass
+!     of molecules shall be calculated
+!
+calc_rdf_mol = .false.
+do i = 1, command_argument_count()
+   call get_command_argument(i, arg)
+   if (trim(arg)  .eq. "-rdf_mol") then
+      calc_rdf_mol = .true.
+   end if
+end do
+!
 !    Look if the stability of the system shall be investigated
 !
 calc_stable = .false.
@@ -1299,7 +1326,8 @@ end do
 !    file alltogether!
 !
 skip_xdat = .false.
-if ((.not. write_traj) .and. (.not. calc_diff) .and. (.not. calc_rdf) .and. surf_tension) then
+if ((.not. write_traj) .and. (.not. calc_diff) .and. (.not. calc_rdf) .and. &
+          & (.not. calc_rdf_mol) .and. surf_tension) then
    write(*,*) "The calculation of surface tension was required as only"
    write(*,*) " job and no trajectory shall be written out."
    write(*,*) "Therefore, the read in of the XDATCAR file will be skipped!"
@@ -1319,7 +1347,8 @@ end if
 if ((.not. calc_rdf) .and. (.not. write_traj) .and. (.not. dens_elems) &
           & .and. (.not. track_atoms) .and. (.not. calc_diff) &
           & .and. (cls_element .eq. "XX") .and. (.not. calc_stable) &
-          & .and. (.not. dens_cube) .and. (.not. distribute)) then
+          & .and. (.not. dens_cube) .and. (.not. distribute) &
+          & .and. (.not. calc_rdf_mol)) then
    write(*,*)
    write(*,*) "Please choose at least one of the evaluation options!"
    write(*,*)
@@ -1548,6 +1577,503 @@ write(*,*) "Plots of RDFs and integrated RDFs (number of neighbors) for "
 write(*,*) " each element combination written in folder RDFs!"
 
 end subroutine calculate_rdf
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!    SUBROUTINE CALCULATE_RDF_MOL
+!    Detect all molecules in the first frame of the current 
+!    trajectory part (two atoms are bonded if their distance
+!    is below 1.3 times the sum of their covalent radii) and
+!    calculate the radial distribution functions between the
+!    centers of mass of all pairs of molecular species.
+!    Molecules with more than 8 atoms are ignored.
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+subroutine calculate_rdf_mol(nframes,xyz,xlens,ylens,zlens)
+use analyze_md_mod
+implicit none
+integer::i,j,k,l,m
+integer::nframes  ! current local number of frames
+real(kind=8)::xyz(3,natoms,nframes)  ! local part of the trajectory
+real(kind=8)::xlens(nframes),ylens(nframes),zlens(nframes)  ! the NpT unit cells
+real(kind=8)::atom_radii(natoms)  ! covalent radii of all atoms
+real(kind=8)::atom_masses(natoms)  ! atomic masses of all atoms
+real(kind=8)::bond_fac  ! factor for the sum of covalent radii (bond detection)
+integer::mol_max  ! maximum number of atoms in a molecule for the RDF
+integer::mol_ind(natoms)  ! index of the molecule each atom belongs to
+integer::stack(natoms)  ! stack of atoms still to visit during molecule search
+integer::stack_num  ! current number of atoms on the stack
+integer::at_act  ! the atom currently taken from the stack
+integer::nmols  ! number of all detected molecules (all sizes)
+integer::nmols_rdf  ! number of molecules with up to mol_max atoms
+integer::nmols_large  ! number of ignored molecules with more than mol_max atoms
+integer,allocatable::mol_sizes(:)  ! number of atoms in each detected molecule
+integer,allocatable::mol_ats(:,:)  ! atom indices of the considered molecules
+integer,allocatable::mol_natoms(:)  ! number of atoms of the considered molecules
+integer,allocatable::mol_spec(:)  ! species index of the considered molecules
+real(kind=8),allocatable::mol_masses(:)  ! total masses of the considered molecules
+real(kind=8),allocatable::com(:,:)  ! centers of mass of the molecules (current frame)
+integer::nspec  ! number of different molecular species
+character(len=40),allocatable::spec_names(:)  ! sum formulas of the species
+integer,allocatable::spec_nums(:)  ! number of molecules of each species
+character(len=40)::name_act  ! sum formula of the current molecule
+character(len=10)::num_str  ! element count as string
+integer::el_count  ! number of atoms of one element in the current molecule
+integer::hill_order(nelems)  ! element indices in alphabetical order (sum formulas)
+integer::el_act  ! current element index for the sum formula
+integer::idum
+logical::has_carbon  ! if the current molecule contains carbon (Hill order)
+integer::ig,ngr,npart1,npart2
+real(kind=8)::nid,r_act,rho,vb
+real(kind=8),allocatable::rdf_plot(:,:,:)
+real(kind=8),allocatable::rdf_sum(:,:,:)
+real(kind=8)::pos1(3),diff_vec(3)
+real(kind=8)::dist
+real(kind=8)::box_avg  ! the time-averaged unit cell volume
+
+write(*,*) "Calculate the RDFs between the centers of mass of all molecules..."
+!
+!    Settings for the molecule detection
+!
+bond_fac=1.3d0
+mol_max=8
+!
+!    Determine covalent radii and masses of all atoms in the system
+!
+do i=1,natoms
+   call get_rad_mass(at_names(i),atom_radii(i),atom_masses(i))
+end do
+!
+!    Find all molecules in the first frame of the current part: start 
+!     with an unassigned atom and add all atoms bonded to it (and to the
+!     atoms added before) to the same molecule
+!
+mol_ind=0
+nmols=0
+do i=1,natoms
+   if (mol_ind(i) .ne. 0) cycle
+   nmols=nmols+1
+   mol_ind(i)=nmols
+   stack_num=1
+   stack(1)=i
+   do while (stack_num .gt. 0)
+      at_act=stack(stack_num)
+      stack_num=stack_num-1
+      do j=1,natoms
+         if (mol_ind(j) .ne. 0) cycle
+         diff_vec=xyz(:,at_act,1)-xyz(:,j,1)
+!
+!     Correct the x component
+!
+         do while (abs(diff_vec(1)) .gt. xlens(1)/2.d0)
+            diff_vec(1)=diff_vec(1)-sign(xlens(1),diff_vec(1))
+         end do
+!
+!     Correct the y component
+!
+         do while (abs(diff_vec(2)) .gt. ylens(1)/2.d0)
+            diff_vec(2)=diff_vec(2)-sign(ylens(1),diff_vec(2))
+         end do
+!
+!     Correct the z component
+!
+         do while (abs(diff_vec(3)) .gt. zlens(1)/2.d0)
+            diff_vec(3)=diff_vec(3)-sign(zlens(1),diff_vec(3))
+         end do
+
+         dist = sqrt((diff_vec(1))**2 + &
+               & (diff_vec(2))**2 + (diff_vec(3))**2)
+!
+!     If the distance is smaller than the sum of radii times a factor,
+!      the atom belongs to the same molecule
+!
+         if (dist .lt. (atom_radii(at_act)+atom_radii(j))*bond_fac) then
+            mol_ind(j)=nmols
+            stack_num=stack_num+1
+            stack(stack_num)=j
+         end if
+      end do
+   end do
+end do
+!
+!    Determine the size of each molecule and the number of molecules
+!     that are small enough to be considered
+!
+allocate(mol_sizes(nmols))
+mol_sizes=0
+do i=1,natoms
+   mol_sizes(mol_ind(i))=mol_sizes(mol_ind(i))+1
+end do
+nmols_rdf=0
+nmols_large=0
+do i=1,nmols
+   if (mol_sizes(i) .le. mol_max) then
+      nmols_rdf=nmols_rdf+1
+   else
+      nmols_large=nmols_large+1
+   end if
+end do
+write(*,'(a,i8)') "  * Number of detected molecules:",nmols
+write(*,'(a,i8,a,i2,a)') "  * Number of ignored molecules:",nmols_large, &
+                  & " (more than ",mol_max," atoms)"
+if (nmols_rdf .eq. 0) then
+   write(*,*) "No molecules with up to 8 atoms were found! The molecule RDFs are skipped."
+   return
+end if
+!
+!    Store the atom indices of all considered molecules
+!
+allocate(mol_ats(mol_max,nmols_rdf))
+allocate(mol_natoms(nmols_rdf),mol_spec(nmols_rdf),mol_masses(nmols_rdf))
+allocate(com(3,nmols_rdf))
+mol_ats=0
+mol_natoms=0
+mol_masses=0.d0
+k=0
+do i=1,nmols
+   if (mol_sizes(i) .gt. mol_max) cycle
+   k=k+1
+   do j=1,natoms
+      if (mol_ind(j) .eq. i) then
+         mol_natoms(k)=mol_natoms(k)+1
+         mol_ats(mol_natoms(k),k)=j
+         mol_masses(k)=mol_masses(k)+atom_masses(j)
+      end if
+   end do
+end do
+!
+!    Sort the elements alphabetically for the sum formulas (Hill order)
+!
+do i=1,nelems
+   hill_order(i)=i
+end do
+do i=1,nelems-1
+   do j=i+1,nelems
+      if (lgt(el_names(hill_order(i)),el_names(hill_order(j)))) then
+         idum=hill_order(i)
+         hill_order(i)=hill_order(j)
+         hill_order(j)=idum
+      end if
+   end do
+end do
+!
+!    Assign a molecular species to each molecule, defined by its sum 
+!     formula in Hill order (C first, then H, then all other elements 
+!     alphabetically; without carbon, all elements alphabetically)
+!
+allocate(spec_names(nmols_rdf),spec_nums(nmols_rdf))
+spec_nums=0
+nspec=0
+do i=1,nmols_rdf
+   has_carbon=.false.
+   do l=1,mol_natoms(i)
+      if (at_names(mol_ats(l,i)) .eq. "C ") has_carbon=.true.
+   end do
+   name_act=""
+   do k=1,nelems+2
+!
+!     For carbon containing molecules, C and H are written first
+!
+      if (k .eq. 1) then
+         if (.not. has_carbon) cycle
+         el_act=0
+         do j=1,nelems
+            if (el_names(j) .eq. "C ") el_act=j
+         end do
+      else if (k .eq. 2) then
+         if (.not. has_carbon) cycle
+         el_act=0
+         do j=1,nelems
+            if (el_names(j) .eq. "H ") el_act=j
+         end do
+         if (el_act .eq. 0) cycle
+      else
+         el_act=hill_order(k-2)
+         if (has_carbon .and. ((el_names(el_act) .eq. "C ") .or. &
+                   & (el_names(el_act) .eq. "H "))) cycle
+      end if
+      el_count=0
+      do l=1,mol_natoms(i)
+         if (at_names(mol_ats(l,i)) .eq. el_names(el_act)) el_count=el_count+1
+      end do
+      if (el_count .eq. 1) then
+         name_act=trim(name_act)//trim(el_names(el_act))
+      else if (el_count .gt. 1) then
+         write(num_str,'(i1)') el_count
+         name_act=trim(name_act)//trim(el_names(el_act))//trim(num_str)
+      end if
+   end do
+!
+!     Check if the species is already known, else add it to the list
+!
+   mol_spec(i)=0
+   do j=1,nspec
+      if (trim(spec_names(j)) .eq. trim(name_act)) then
+         mol_spec(i)=j
+      end if
+   end do
+   if (mol_spec(i) .eq. 0) then
+      nspec=nspec+1
+      spec_names(nspec)=name_act
+      mol_spec(i)=nspec
+   end if
+   spec_nums(mol_spec(i))=spec_nums(mol_spec(i))+1
+end do
+write(*,'(a,i6)') "  * Number of different molecular species:",nspec
+do i=1,nspec
+   write(*,'(a,a,a,i8,a)') "    - ",spec_names(i)(1:20),": ",spec_nums(i)," molecules"
+end do
+!
+!    Determine unit cell volumes for each MD step
+!    Only average useful for RDF normalization!
+!
+box_avg=0.d0
+do i=1,nframes
+   box_avg=box_avg+xlens(i)*ylens(i)*zlens(i)
+end do
+box_avg=box_avg/real(nframes)
+
+allocate(rdf_plot(rdf_bins,nspec,nspec))
+allocate(rdf_sum(rdf_bins,nspec,nspec))
+rdf_plot=0.d0
+rdf_sum=0.d0
+eval_stat=.false.
+do i=1,nframes
+!
+!    Every 10% of the process, give a status update
+!
+   do j=1,10
+      if (real(i)/real(nframes) .gt. real(j)*0.1d0) then
+         if (.not. eval_stat(j)) then
+            write(*,'(a,i4,a)')  "  ... ",j*10,"% done "
+            eval_stat(j) = .true.
+         end if
+      end if
+   end do
+!
+!    Calculate the centers of mass of all considered molecules in this
+!     frame; all atoms are placed next to the first atom of the molecule
+!     (minimum image), such that molecules across cell borders are intact
+!
+   do j=1,nmols_rdf
+      com(:,j)=0.d0
+      pos1=xyz(:,mol_ats(1,j),i)
+      do k=1,mol_natoms(j)
+         diff_vec=xyz(:,mol_ats(k,j),i)-pos1
+!
+!     Correct the x component
+!
+         do while (abs(diff_vec(1)) .gt. xlens(i)/2.d0)
+            diff_vec(1)=diff_vec(1)-sign(xlens(i),diff_vec(1))
+         end do
+!
+!     Correct the y component
+!
+         do while (abs(diff_vec(2)) .gt. ylens(i)/2.d0)
+            diff_vec(2)=diff_vec(2)-sign(ylens(i),diff_vec(2))
+         end do
+!
+!     Correct the z component
+!
+         do while (abs(diff_vec(3)) .gt. zlens(i)/2.d0)
+            diff_vec(3)=diff_vec(3)-sign(zlens(i),diff_vec(3))
+         end do
+         com(:,j)=com(:,j)+atom_masses(mol_ats(k,j))*(pos1+diff_vec)
+      end do
+      com(:,j)=com(:,j)/mol_masses(j)
+   end do
+!
+!    Loop over all pairs of molecules; for different species, each pair 
+!     is counted once (species l < species m), for identical species, 
+!     both orders are counted (as in calculate_rdf)
+!
+   do j=1,nmols_rdf
+      do k=1,nmols_rdf
+         if (j .eq. k) cycle
+         l=mol_spec(j)
+         m=mol_spec(k)
+         if (l .gt. m) cycle
+         diff_vec=com(:,j)-com(:,k)
+!
+!     Correct the x component
+!
+         do while (abs(diff_vec(1)) .gt. xlens(i)/2.d0)
+            diff_vec(1)=diff_vec(1)-sign(xlens(i),diff_vec(1))
+         end do
+!
+!     Correct the y component
+!
+         do while (abs(diff_vec(2)) .gt. ylens(i)/2.d0)
+            diff_vec(2)=diff_vec(2)-sign(ylens(i),diff_vec(2))
+         end do
+!
+!     Correct the z component
+!
+         do while (abs(diff_vec(3)) .gt. zlens(i)/2.d0)
+            diff_vec(3)=diff_vec(3)-sign(zlens(i),diff_vec(3))
+         end do
+
+         dist = sqrt((diff_vec(1))**2 + &
+               & (diff_vec(2))**2 + (diff_vec(3))**2)
+!
+!     Remainder of the calculation taken from Frenkel Smit, page 86
+!
+         ig = int(dist/rdf_binsize)
+         if ((ig .le. rdf_bins) .and. (ig .ge. 1)) then
+            rdf_plot(ig,l,m) = rdf_plot(ig,l,m) + 2.d0
+            rdf_sum(ig,l,m)=rdf_sum(ig,l,m)+ 1.d0
+         end if
+      end do
+   end do
+end do
+!
+!    Normalize the RDFs (same as in calculate_rdf, but with the number
+!     of frames of the current part)
+!
+do l=1,nspec
+   do m=l,nspec
+      do j=1,rdf_bins
+         ngr=nframes
+         npart1=spec_nums(l)  
+         npart2=spec_nums(m)
+         r_act=rdf_binsize*(real(j)+0.5d0)
+         vb=((real(j) + 1.d0)**3-real(j)**3)*rdf_binsize**3
+         rho=1.d0/abs(box_avg)
+         nid=4.d0/3.d0*pi*vb*rho*2.0d0
+         rdf_plot(j,l,m)=rdf_plot(j,l,m)/(real(ngr)*real(npart1)*real(npart2)*real(nid))
+         rdf_plot(j,m,l)=rdf_plot(j,l,m)
+         rdf_sum(j,l,m)=rdf_sum(j,l,m)/ngr
+         rdf_sum(j,m,l)=rdf_sum(j,l,m)
+      end do
+   end do
+end do
+rdf_plot(1,:,:)=0.d0
+call system("mkdir -p RDFs")
+call chdir("RDFs")
+!
+!    Write a list of all considered molecules and their atoms
+!
+open(unit=13,file="RDF_mol_species.dat",status="replace")
+write(13,'(a)') "# Molecules detected in the first frame of this trajectory part"
+write(13,'(a,i8,a)') "# Ignored molecules with more than 8 atoms: ",nmols_large
+write(13,'(a)') "# Species   number of molecules"
+do i=1,nspec
+   write(13,'(a,a,i8)') "#  ",spec_names(i)(1:20),spec_nums(i)
+end do
+write(13,'(a)') "# Molecule No.   species         atom indices"
+do i=1,nmols_rdf
+   write(13,'(i8,a,a)',advance="no") i,"   ",spec_names(mol_spec(i))(1:16)
+   do j=1,mol_natoms(i)
+      write(13,'(i8)',advance="no") mol_ats(j,i)
+   end do
+   write(13,*)
+end do
+close(13)
+do i=1,nspec
+   do j=1,nspec
+!
+!    Write the RDF for the current combination of molecular species
+!
+      open(unit=13,file="RDF_mol_"//trim(spec_names(i))//"-"//trim(spec_names(j))//".dat", &
+                    & status="replace")
+      write(13,'(a,a,a,a,a)') "#      Distance (A)        RDF ("&
+                    &//trim(spec_names(i))//"-"//trim(spec_names(j))//", centers of mass) "
+      do k=1,rdf_bins
+         write(13,'(2f19.10)') k*rdf_binsize,rdf_plot(k,i,j)
+      end do
+      close(13)
+!
+!    Write the integrated RDF (i.e., the number of surrounding molecules) for
+!    the current combination of molecular species
+!
+      open(unit=13,file="RDF_mol_int_"//trim(spec_names(i))//"-"//trim(spec_names(j))//".dat", &
+                    & status="replace")
+      write(13,'(a,a,a,a,a)') "#      Distance (A)       integrated RDF ("&
+                    &//trim(spec_names(i))//"-"//trim(spec_names(j))//", centers of mass) "
+      do k=1,rdf_bins
+         write(13,'(2f19.10)') k*rdf_binsize,sum(rdf_sum(1:k,i,j))/spec_nums(i)
+      end do
+      close(13)
+   end do
+end do
+call chdir("..")
+write(*,*) "Plots of molecule RDFs and integrated RDFs (number of neighbors) for "
+write(*,*) " each species combination written in folder RDFs (RDF_mol_*.dat)!"
+
+end subroutine calculate_rdf_mol
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!    SUBROUTINE GET_RAD_MASS
+!    Give the covalent radius (single bond radii by Pyykkoe 
+!    and Atsumi, 2009, in Angstrom) and the atomic mass (in 
+!    g/mol) of an element, given by its symbol
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+subroutine get_rad_mass(el_name,radius,mass)
+implicit none
+character(len=2)::el_name  ! the element symbol
+real(kind=8)::radius  ! the covalent radius (Angstrom)
+real(kind=8)::mass  ! the atomic mass (g/mol)
+integer::nat  ! atomic number of the element
+real(kind=8)::radii_list(96)  ! covalent radii of the elements H to Cm
+real(kind=8)::mass_list(96)  ! atomic masses of the elements H to Cm
+!
+!    The covalent radii (single bonds)
+!
+radii_list(1:10)=(/0.32d0,0.46d0,1.33d0,1.02d0,0.85d0,0.75d0,0.71d0,0.63d0, &
+          & 0.64d0,0.67d0/)
+radii_list(11:20)=(/1.55d0,1.39d0,1.26d0,1.16d0,1.11d0,1.03d0,0.99d0,0.96d0, &
+          & 1.96d0,1.71d0/)
+radii_list(21:30)=(/1.48d0,1.36d0,1.34d0,1.22d0,1.19d0,1.16d0,1.11d0,1.10d0, &
+          & 1.12d0,1.18d0/)
+radii_list(31:40)=(/1.24d0,1.21d0,1.21d0,1.16d0,1.14d0,1.17d0,2.10d0,1.85d0, &
+          & 1.63d0,1.54d0/)
+radii_list(41:50)=(/1.47d0,1.38d0,1.28d0,1.25d0,1.25d0,1.20d0,1.28d0,1.36d0, &
+          & 1.42d0,1.40d0/)
+radii_list(51:60)=(/1.40d0,1.36d0,1.33d0,1.31d0,2.32d0,1.96d0,1.80d0,1.63d0, &
+          & 1.76d0,1.74d0/)
+radii_list(61:70)=(/1.73d0,1.72d0,1.68d0,1.69d0,1.68d0,1.67d0,1.66d0,1.65d0, &
+          & 1.64d0,1.70d0/)
+radii_list(71:80)=(/1.62d0,1.52d0,1.46d0,1.37d0,1.31d0,1.29d0,1.22d0,1.23d0, &
+          & 1.24d0,1.33d0/)
+radii_list(81:90)=(/1.44d0,1.44d0,1.51d0,1.45d0,1.47d0,1.42d0,2.23d0,2.01d0, &
+          & 1.86d0,1.75d0/)
+radii_list(91:96)=(/1.69d0,1.70d0,1.71d0,1.72d0,1.66d0,1.66d0/)
+!
+!    The atomic masses
+!
+mass_list(1:10)=(/1.008d0,4.003d0,6.94d0,9.012d0,10.81d0,12.011d0,14.007d0, &
+          & 15.999d0,18.998d0,20.180d0/)
+mass_list(11:20)=(/22.990d0,24.305d0,26.982d0,28.085d0,30.974d0,32.06d0, &
+          & 35.45d0,39.948d0,39.098d0,40.078d0/)
+mass_list(21:30)=(/44.956d0,47.867d0,50.942d0,51.996d0,54.938d0,55.845d0, &
+          & 58.933d0,58.693d0,63.546d0,65.38d0/)
+mass_list(31:40)=(/69.723d0,72.630d0,74.922d0,78.971d0,79.904d0,83.798d0, &
+          & 85.468d0,87.62d0,88.906d0,91.224d0/)
+mass_list(41:50)=(/92.906d0,95.95d0,98.0d0,101.07d0,102.91d0,106.42d0, &
+          & 107.87d0,112.41d0,114.82d0,118.71d0/)
+mass_list(51:60)=(/121.76d0,127.60d0,126.90d0,131.29d0,132.91d0,137.33d0, &
+          & 138.91d0,140.12d0,140.91d0,144.24d0/)
+mass_list(61:70)=(/145.0d0,150.36d0,151.96d0,157.25d0,158.93d0,162.50d0, &
+          & 164.93d0,167.26d0,168.93d0,173.05d0/)
+mass_list(71:80)=(/174.97d0,178.49d0,180.95d0,183.84d0,186.21d0,190.23d0, &
+          & 192.22d0,195.08d0,196.97d0,200.59d0/)
+mass_list(81:90)=(/204.38d0,207.2d0,208.98d0,209.0d0,210.0d0,222.0d0, &
+          & 223.0d0,226.0d0,227.0d0,232.04d0/)
+mass_list(91:96)=(/231.04d0,238.03d0,237.0d0,244.0d0,243.0d0,247.0d0/)
+!
+!    Determine the atomic number and take the values
+!
+call elem(el_name,nat)
+if ((nat .lt. 1) .or. (nat .gt. 96)) then
+   write(*,*) "The element ",trim(el_name)," is unknown for the molecule detection!"
+   write(*,*) "Only elements up to Cm (Z=96) are supported."
+   stop
+end if
+radius=radii_list(nat)
+mass=mass_list(nat)
+
+return
+end subroutine get_rad_mass
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 !    SUBROUTINE CALCULATE_DENSITIES

@@ -1,0 +1,129 @@
+utils4VASP -- changelog of AI-assisted modifications
+=====================================================
+
+-----------------------------------------------------------------------
+Entry 1
+-----------------------------------------------------------------------
+1. Date/time: 2026-12-11 21:13:30
+
+2. Git commit: "[Claude] analyze_md: add -rdf_mol for RDFs between molecule
+   centers of mass" (the hash of this commit cannot be written into the
+   commit itself; it is the commit that adds this entry, see git log)
+
+3. Original user request (verbatim):
+   "Implement an option into analyze_md.f90, callable with the flag -rdf_mol,
+   which first investigates the first MD frame of each part of the trajectory
+   and finds all molecules in them, by comparing atom-atom distances with
+   covalent radii of the chemical elements. Then, the radial distribution
+   function is calculated between the centers of masses of the molecules,
+   instead of those of the single atoms, under consideration of periodic
+   boundary conditions. The RDF curves between all identified pairs of
+   molecular species are then written into the RDF folder, as done for the
+   atomic RDFs with the -rdf option. Molecules with up to 8 atoms shall be
+   considered, larger ones shall be ignored fullly in the RDF analysis."
+
+4. Summary:
+   New evaluation mode -rdf_mol in analyze_md. For each trajectory part, the
+   molecules are detected in the first frame of the part, molecules with up
+   to 8 atoms are grouped into species by their sum formula, and the RDFs
+   (and integrated RDFs) between the centers of mass of all pairs of species
+   are written to the folder RDFs of the analysis folder.
+
+5. Files:
+   - modified: evaluation/analyze_md.f90
+   - created:  changelog_ai.txt
+
+6. Affected lines in evaluation/analyze_md.f90 (after modification):
+   - 45:        new module variable calc_rdf_mol
+   - 216-219:   help text of -rdf_mol extended (replaces old lines 215-216)
+   - 514-520:   print-out of the -rdf_mol settings
+   - 730-735:   call of calculate_rdf_mol in the loop over trajectory parts
+   - 779:       folder removal condition (dens_elems only) includes calc_rdf_mol
+   - 820:       same condition for the final message includes calc_rdf_mol
+   - 1097-1107: parsing of the keyword -rdf_mol in read_arguments
+   - 1329-1330: skip_xdat condition includes calc_rdf_mol
+   - 1350-1351: "no job chosen" check includes calc_rdf_mol
+   - 1581-2002: new subroutine calculate_rdf_mol
+   - 2004-2076: new subroutine get_rad_mass
+
+7. Affected program units:
+   module analyze_md_mod, program analyze_md, subroutine read_arguments,
+   new subroutines calculate_rdf_mol and get_rad_mass.
+
+8. Detailed modifications:
+   - analyze_md_mod: global logical calc_rdf_mol (switch for the new job).
+   - Help text: the existing (so far not functional) entry of -rdf_mol was
+     extended: detection by covalent radii, 8-atom limit, output folder.
+   - read_arguments: default calc_rdf_mol=.false., standard parsing loop for
+     "-rdf_mol". The job is added to the check that at least one job was
+     given (before, -rdf_mol alone aborted the program), and to the
+     condition for skipping the XDATCAR read-in for surface tension jobs.
+   - Main program: settings print-out (bins, cutoff, 8-atom limit) and the
+     call calculate_rdf_mol(frames_part(i),xyz_part,xlens_p,ylens_p,zlens_p)
+     directly after the atomic RDF call. The two conditions that remove the
+     analysis folders for pure dens_elems runs (> 100 parts) now also require
+     that -rdf_mol is not active, so that its results are not deleted.
+   - calculate_rdf_mol:
+     a) covalent radius and mass of each atom via get_rad_mass;
+     b) molecule detection in frame 1 of the current part: depth-first
+        search (stack array) over all atoms; two atoms are bonded if their
+        minimum-image distance is below 1.3 times the sum of their covalent
+        radii; no neighbor matrix is stored (memory O(natoms));
+     c) molecules with more than 8 atoms are counted and ignored;
+     d) the species of a molecule is its sum formula in Hill order (C, H,
+        then the other elements alphabetically; without carbon all elements
+        alphabetically), e.g. H2O, CH4; counts of 1 are omitted;
+     e) for each frame, the center of mass of each molecule is calculated
+        after placing all of its atoms next to its first atom (minimum
+        image), so that molecules across the cell borders stay intact;
+     f) RDF between the centers of mass with minimum image convention
+        and the per-frame (NpT) cell lengths; binning and normalization are
+        identical to calculate_rdf (Frenkel/Smit), except that the number of
+        frames of the current part (nframes) is used;
+     g) output into RDFs/ (created with mkdir -p, so it can be shared with
+        -rdf): RDF_mol_[spec1]-[spec2].dat, RDF_mol_int_[spec1]-[spec2].dat
+        and RDF_mol_species.dat (list of species, number of molecules,
+        number of ignored molecules, atom indices of every molecule). The
+        prefix RDF_mol_ avoids clashes with the atomic files (a one-atom
+        species like "Na" would otherwise overwrite RDF_Na-Cl.dat).
+   - get_rad_mass: returns covalent radius and atomic mass for an element
+     symbol, using the existing routine elem for the atomic number. Tables
+     for Z=1-96 (H to Cm). Unknown elements stop the program with a message.
+
+9. Scientific and numerical assumptions:
+   - Covalent single-bond radii of Pyykkoe and Atsumi (2009), the same
+     values as used in the subroutine stability (which in addition lacks
+     K, Ca, Rb, Sr, Y, Zr, Nb, Cs, Ba, Fr, Ra; these were added here).
+   - Bond criterion: distance < 1.3*(r_i+r_j). (stability uses 1.4.)
+   - Standard atomic masses (IUPAC, rounded); mass numbers of the most
+     stable isotopes for radioactive elements without a standard weight.
+   - Topology is fixed in the first frame of each part; reactions during
+     the part are not followed.
+   - Molecules are grouped by sum formula only; isomers form one species.
+   - Orthorhombic cell assumed (only diagonal cell elements), as in the
+     rest of analyze_md.
+
+10. Side effects / compatibility:
+   - Existing jobs are unchanged. -rdf and -rdf_mol can be combined and
+     write into the same RDFs folder.
+   - Ionic or metallic atoms closer than 1.3*(r_i+r_j) (e.g., Na-Cl at
+     2.8 A) are joined into clusters; large clusters are then ignored.
+
+11. Compilation and testing:
+   - make evaluation/analyze_md (gfortran -O2 -m64): compiled without errors.
+     gfortran -Wall: no warnings in the new code (9 in existing code).
+   - Test with a synthetic NVT XDATCAR (14 A cubic box, 40 frames, 30 H2O,
+     12 CH4, 1 C3H8, molecules crossing the cell borders): 43 molecules
+     detected, C3H8 (11 atoms) ignored, species H2O (30) and CH4 (12).
+     The H2O-H2O and H2O-CH4 RDFs agree with an independent NumPy reference
+     (from the known centers of mass) to 1.3e-7 (output precision).
+   - With -part_number=2, both parts give results and their average agrees
+     with the reference (integral ratio 1.0005).
+   - Not tested: NpT trajectories with real VASP output.
+
+12. Remaining limitations:
+   - Fixed bond factor (1.3) and fixed 8-atom limit (no keywords).
+   - Pre-existing issue, not changed: calculate_rdf normalizes with
+     ngr=frame_last-frame_first also for single parts, so the atomic RDFs
+     are too small by about the factor part_number when -part_number > 1.
+     calculate_rdf_mol uses the frame number of the part instead.

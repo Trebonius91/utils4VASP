@@ -104,6 +104,7 @@ integer::xdat_lines
 real(kind=8)::rdum1,rdum2
 integer::frame_shift,pos
 integer::nframes  ! total number of frames
+integer::frames_eval  ! number of frames between frame_first and frame_last
 real(kind=8),allocatable::xyz(:,:,:) ! all coordinates of the trajectory
 real(kind=8),allocatable::xyz_part(:,:,:)  ! coordinates of the current traj. part
 character(len=2),allocatable::el_names_read(:) ! symbols of the elements
@@ -622,18 +623,21 @@ write(*,*) "------------------------------------------------------------"
 write(*,*)
 
 !
-!    Determine the number of frames in each part
+!    Determine the number of frames in each part: all frames from frame_first
+!     to frame_last (both included) are distributed as evenly as possible,
+!     the first parts get one frame more if the division has a remainder
 !
-allocate(frames_part(analyze_parts))
-frames_part=0
-do i=1,analyze_parts-1
-   frames_part(i)=ceiling(real((frame_last-frame_first))/real(analyze_parts))
-end do
-if (analyze_parts .gt. 1) then
-   frames_part(analyze_parts)=(frame_last-frame_first)-sum(frames_part(1:analyze_parts-1))
-else 
-   frames_part(1)=frame_last-frame_first+1
+frames_eval=frame_last-frame_first+1
+if ((analyze_parts .lt. 1) .or. (analyze_parts .gt. frames_eval)) then
+   write(*,'(a,i9,a)') " The value of -part_number must be between 1 and the number of" &
+                  & //" evaluated frames (",frames_eval,")!"
+   stop
 end if
+allocate(frames_part(analyze_parts))
+frames_part=frames_eval/analyze_parts
+do i=1,mod(frames_eval,analyze_parts)
+   frames_part(i)=frames_part(i)+1
+end do
 !
 !    For surface concentrations: write them into global file
 !

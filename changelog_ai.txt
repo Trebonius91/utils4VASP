@@ -281,3 +281,70 @@ Entry 3
    - Pre-existing, not changed: for -part_number > 1, the frames of the
      parts sum to frame_last-frame_first, so the last frame is not
      evaluated.
+
+-----------------------------------------------------------------------
+Entry 4
+-----------------------------------------------------------------------
+1. Date/time: 2026-12-11 21:32:48
+
+2. Git state before this task: 0a34aef "[Claude] analyze_md: fix read-in
+   of -frame_last"
+   New commit: "[Claude] analyze_md: distribute all frames over the
+   trajectory parts"
+
+3. Original user request (verbatim):
+   "Ok thanks! Please correct the -part_number frame number bug, then I will
+   push."
+
+4. Summary:
+   With -part_number > 1, the trajectory parts together covered only
+   frame_last-frame_first frames, so the last frame was never evaluated.
+   The ceiling-based distribution could also give the last part zero or a
+   negative number of frames. Now all frames from frame_first to frame_last
+   are distributed as evenly as possible over the parts.
+
+5. Files:
+   - modified: evaluation/analyze_md.f90
+   - modified: changelog_ai.txt (this entry appended)
+
+6. Affected lines in evaluation/analyze_md.f90 (after modification):
+   - 107:     new local variable frames_eval in program analyze_md
+   - 624-641: new distribution of frames over the parts (replaces old lines
+              624-636: ceiling-based frames_part for the first parts, the
+              remainder for the last part, special case for one part)
+
+7. Affected program units:
+   program analyze_md.
+
+8. Detailed modifications:
+   - frames_eval=frame_last-frame_first+1 (both ends included).
+   - Every part gets frames_eval/analyze_parts frames (integer division);
+     the first mod(frames_eval,analyze_parts) parts get one more frame.
+     The parts thus have sizes differing by at most one, every part has at
+     least one frame, and the sum is exactly frames_eval. Integer arithmetic
+     replaces real() (single precision) in the old formula.
+   - New check: -part_number must be between 1 and frames_eval, else the
+     program stops with a message (before, too many parts gave parts with
+     zero or negative frame numbers).
+   - For one part, the result is identical to before (frames_eval frames).
+
+9. Scientific and numerical assumptions: none.
+
+10. Side effects / compatibility:
+   - For -part_number > 1, the part sizes change (e.g., 40 frames in 3
+     parts: before 14/14/11, now 14/13/13), so the frame boundaries of the
+     parts and all per-part results shift slightly compared to older runs.
+
+11. Compilation and testing:
+   - make evaluation/analyze_md (gfortran -O2 -m64): compiled without errors;
+     gfortran -Wall: no new warnings (9, all in pre-existing code).
+   - Synthetic 40-frame test trajectory, -track_atoms=1 per part; the
+     tracked coordinates of all parts, joined in order, were compared to
+     atom 1 in the XDATCAR frames:
+     * 3 parts, frames 1-40: sizes 14/13/13, 40 of 40 frames, identical.
+     * 7 parts, frames 11-30: sizes 3/3/3/3/3/3/2, 20 of 20, identical.
+     * 40 parts, frames 1-40: 40 parts with 1 frame each, identical.
+     * 1 part, frames 11-30: 20 frames, identical.
+     * -part_number=41 and -part_number=0: stop with an error message.
+
+12. Remaining limitations: none known for this change.

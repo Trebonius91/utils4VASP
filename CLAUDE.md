@@ -442,3 +442,90 @@ Use separate `if` statements (not `elif`) for each keyword. Do not use
    step.
 7. Fortran: compile with `make` (gfortran `-O2 -m64`) and check it builds
    without errors.
+
+## 5. Change documentation
+- Maintain a file named `changelog_ai.txt` in the root
+  directory of the project.
+- Document every task that results in modifications to
+  the project files.
+- Append a new entry to the end of the changelog after
+  completing each task.
+- Each entry must contain:
+  1. Current date and time (YYYY-MM-DD HH:MM:SS).
+  2. Git-commit hash and commit name/description (see section 6).
+  3. Original user request, quoted verbatim.
+  4. Brief summary of the implemented changes.
+  5. List of all created, modified, renamed or deleted files.
+  6. Affected line numbers in each modified file.
+  7. Names of affected functions, subroutines or modules.
+  8. Detailed description of each individual modification
+     and its purpose.
+  9. Scientific and numerical assumptions, if applicable.
+  10. Potential side effects or compatibility issues.
+  11. Compilation and testing performed, including results.
+  12. Remaining limitations or unresolved issues.
+- For modified files, report line numbers as they appear
+  after the modifications. For deleted code, report the
+  original line numbers and identify them as such.
+- Determine line numbers from the actual source files
+  rather than estimating them.
+- Document all modifications, including minor bug fixes,
+  formatting changes and changes to comments.
+- Never overwrite, shorten or delete previous changelog
+  entries.
+- Do not document modifications to changelog.txt itself.
+- Do not claim that compilation or testing was successful
+  unless it was actually performed.
+- If a task is interrupted or only partially completed,
+  document the changes already made and mark the entry
+  as incomplete.
+- Before completing a task, verify that all modifications
+  have been documented in changelog.txt.
+
+## 6. Git version control
+
+### 6.1 Branch management
+- Perform all AI-assisted development on the claude-dev
+  branch or explicitly approved feature branches.
+- Before modifying any files, verify the current branch
+  and inspect the working tree using git status.
+- Never modify the main branch directly.
+- Never merge changes into main without explicit
+  user approval.
+- Do not overwrite or include pre-existing user changes
+  in AI-generated commits.
+
+### 6.2 Commit policy
+- Create a separate Git commit after each completed
+  development task.
+- For larger tasks, create additional commits after
+  logically distinct implementation steps.
+- Each commit should represent a coherent and preferably
+  compilable state of the program.
+- Prefix all AI-generated commit messages with [Claude].
+- Use descriptive commit messages explaining the purpose
+  of the modification.
+- Include the corresponding `changelog_ai.txt` entry in
+  the same commit.
+- Record the original user request, relevant scientific
+  assumptions and testing status in the changelog.
+- Stage only files modified as part of the current task.
+- Review the Git diff before creating a commit.
+
+### 6.3 Remote repository
+- Push completed commits to origin/claude-dev only
+  after explicit user approval.
+- Never push directly to main.
+- Never use force-push.
+- Never rewrite, amend, squash or delete existing
+  commits without explicit user approval.
+- Never commit credentials, private data, compiled
+  binaries or large simulation output files.
+
+### 6.4 Final verification
+- Report the commit hash after each completed task.
+- Report whether the commit has been pushed to GitHub.
+- Clearly report compilation failures, failed tests
+  and incomplete implementations.
+- Do not conceal failed implementations by deleting
+  their commit history.

@@ -452,7 +452,8 @@ Use separate `if` statements (not `elif`) for each keyword. Do not use
   completing each task.
 - Each entry must contain:
   1. Current date and time (YYYY-MM-DD HH:MM:SS).
-  2. Git-commit hash and commit name/description (see section 6).
+  2. Git hash of the current state and commit name/description 
+     (see section 6).
   3. Original user request, quoted verbatim.
   4. Brief summary of the implemented changes.
   5. List of all created, modified, renamed or deleted files.

@@ -31,3 +31,6 @@
 *.out
 *.app
 *.x
+
+# Private AI development documentation
+/changelog_ai.txt
